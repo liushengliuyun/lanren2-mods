@@ -50,8 +50,11 @@ namespace EquipHighlight
             if (role == null) return;
             try
             {
-                _savedHunger = role.Hunger.Hunger;
-                _hungerSaved = true;
+                if (!_hungerSaved)
+                {
+                    _savedHunger = role.Hunger.Hunger;
+                    _hungerSaved = true;
+                }
                 role.Hunger.Hunger = 1000000000.0;
             }
             catch (Exception ex) { Log.Write("hunger save fail: " + ex.Message); }
@@ -447,6 +450,7 @@ namespace EquipHighlight
                     counts[gi] = c + 1;
                     _emptyList.Clear();
                     _swB.Restart();
+                    MarkEnemiesDead(tp);
                     role.BattleEnd(true, tp.EnemyTeam, _emptyList, false);
                     _swB.Stop();
                     _beMs += _swB.Elapsed.TotalMilliseconds;
@@ -707,7 +711,96 @@ namespace EquipHighlight
         private static object _gateCfgDrops;
         private static object _patrolDrops;
         private static System.Reflection.MethodInfo _calcDropsM;
+        // 快速路径没有真实战斗流程，敌人不会进入 Dead 状态；
+        // 任务的 KillMonster 计数（TaskComponent.OnBattleEnd）只认 IsDie 单位，
+        // 这里用反射把缓存敌队标成 Dead，保证悬赏/任务击杀正常+1。
+        private static System.Reflection.FieldInfo _liveField;
+        private static object _deadValue;
+
+        private static void MarkEnemiesDead(BattleGroundPanel tp)
+        {
+            try
+            {
+                if (_liveField == null)
+                {
+                    foreach (var f in typeof(BattleUnit).GetFields(
+                        System.Reflection.BindingFlags.NonPublic
+                        | System.Reflection.BindingFlags.Instance))
+                    {
+                        if (f.FieldType.IsEnum
+                            && f.FieldType.Name == "UnitLiveState")
+                        {
+                            _liveField = f;
+                            break;
+                        }
+                    }
+                    if (_liveField == null) return;
+                    try { _deadValue = Enum.Parse(_liveField.FieldType, "Dead"); }
+                    catch
+                    {
+                        foreach (var n in Enum.GetNames(_liveField.FieldType))
+                        {
+                            if (n.Contains("Dead"))
+                            {
+                                _deadValue = Enum.Parse(_liveField.FieldType, n);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (_liveField == null || _deadValue == null) return;
+                var team = tp.EnemyTeam;
+                if (team == null) return;
+                foreach (var u in team)
+                {
+                    if (u == null) continue;
+                    _liveField.SetValue(u, _deadValue);
+                }
+            }
+            catch (Exception ex) { Log.Write("mark dead fail: " + ex.Message); }
+        }
+
         private static double _savedHunger;
+
+        internal static double HungerMax()
+        {
+            try
+            {
+                var m = Convert.ToDouble(
+                    DataMgr.Config.HungerMax,
+                    System.Globalization.CultureInfo.InvariantCulture);
+                if (m > 0) return m;
+            }
+            catch { }
+            return 9999;
+        }
+
+        // 角色绑定时的自愈：恢复上次批量未完成的饥饿还原（异常退出残留），
+        // 或把超过游戏上限（DataMgr.Config.HungerMax）的饱腹度压回上限。
+        internal static void RestoreOrClampHunger()
+        {
+            if (Running) return;
+            var role = GameController.CurrentRole;
+            if (role == null) return;
+            try
+            {
+                double max = HungerMax();
+                if (_hungerSaved)
+                {
+                    double v = Math.Min(_savedHunger, max);
+                    role.Hunger.Hunger = v;
+                    _hungerSaved = false;
+                    Log.Write("hunger pending restore: " + v);
+                    return;
+                }
+                if (role.Hunger.Hunger > max)
+                {
+                    role.Hunger.Hunger = max;
+                    Log.Write("hunger clamp to max: " + max);
+                }
+            }
+            catch (Exception ex) { Log.Write("hunger fix fail: " + ex.Message); }
+        }
         private static readonly Dictionary<GUID, ulong> _bagSnapshot
             = new Dictionary<GUID, ulong>();
         private static bool _hungerSaved;
@@ -1095,9 +1188,14 @@ namespace EquipHighlight
             try
             {
                 var r2 = GameController.CurrentRole;
-                if (r2 != null && _hungerSaved)
-                    r2.Hunger.Hunger = _savedHunger;
-                _hungerSaved = false;
+                if (_hungerSaved && r2 != null)
+                {
+                    double max = HungerMax();
+                    double v = Math.Min(_savedHunger, max);
+                    r2.Hunger.Hunger = v;
+                    _hungerSaved = false;
+                    Log.Write("hunger restored: " + v);
+                }
             }
             catch { }
             if (_bagSnapshot.Count > 0)
