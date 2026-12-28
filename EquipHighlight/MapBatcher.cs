@@ -177,6 +177,7 @@ namespace EquipHighlight
             _castUses = 0;
             _castSw.Restart();
             _skillDiagDone = false;
+            _skipLogged.Clear();
             _sim.Clear();
             _expPer.Clear();
             _losses = 0;
@@ -651,9 +652,15 @@ namespace EquipHighlight
                                 var rest = (long)_loot[e4.Name] - (long)st;
                                 _loot[e4.Name] = rest > 0 ? (ulong)rest : 0UL;
                             }
-                            Log.Write("pick skip: " + e4.Name
-                                + " x" + st
-                                + (e4 is Pet ? " (petbag full)" : " (filtered)"));
+                            var key5 = e4.Name + "|"
+                                + (e4 is Pet ? "pet" : "filter");
+                            if (!_skipLogged.Contains(key5))
+                            {
+                                _skipLogged.Add(key5);
+                                Log.Write("pick skip: " + e4.Name
+                                    + " x" + st
+                                    + (e4 is Pet ? " (petbag full)" : " (filtered)"));
+                            }
                         }
                     }
                 }
@@ -745,6 +752,8 @@ namespace EquipHighlight
         private static readonly System.Diagnostics.Stopwatch _castSw
             = new System.Diagnostics.Stopwatch();
         private static bool _skillDiagDone;
+        private static readonly HashSet<string> _skipLogged
+            = new HashSet<string>();
 
         private static void SkillDiag(Role role)
         {

@@ -34,6 +34,18 @@ namespace EquipHighlight
         private static Action _savedClock;
         private static TextBlock _speedStatus;
         private static TextBlock _batchStatus;
+        private static readonly List<WeakReference> _batchStatuses
+            = new List<WeakReference>();
+
+        private static void SetAllStatuses(string text)
+        {
+            for (int i = _batchStatuses.Count - 1; i >= 0; i--)
+            {
+                var tb = _batchStatuses[i].Target as TextBlock;
+                if (tb == null) { _batchStatuses.RemoveAt(i); continue; }
+                tb.Text = text;
+            }
+        }
         private static readonly List<KeyValuePair<Button, int>> _speedBtns
             = new List<KeyValuePair<Button, int>>();
         private static readonly List<List<Spec>> _groups
@@ -119,7 +131,7 @@ namespace EquipHighlight
 
         internal static void SetStatus(string text)
         {
-            if (_batchStatus != null) _batchStatus.Text = text;
+            SetAllStatuses(text);
         }
 
         internal static string GetGateStateName(object map)
@@ -474,10 +486,38 @@ namespace EquipHighlight
             try
             {
                 var st = GetGateStats(map);
+                if (st != null)
+                {
+                    AddNum(st, "exp", exp);
+                    AddNum(st, "winCount", wins);
+                    AddNum(st, "battleCount", wins);
+                }
+            }
+            catch { }
+            // 游戏只在自家战斗结束路径重绘统计标签；批量期间定时器被暂停，
+            // 这里手动重绘，否则面板计数不刷新。
+            RefreshCountLabel(map);
+        }
+
+        private static void RefreshCountLabel(object map)
+        {
+            try
+            {
+                if (map == null) return;
+                var st = GetGateStats(map);
                 if (st == null) return;
-                AddNum(st, "exp", exp);
-                AddNum(st, "winCount", wins);
-                AddNum(st, "battleCount", wins);
+                foreach (var f in map.GetType().GetFields(
+                    System.Reflection.BindingFlags.Public
+                    | System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Instance))
+                {
+                    if (f.FieldType != typeof(System.Windows.Controls.TextBlock)) continue;
+                    if (f.Name != "countLabel") continue;
+                    var tb = f.GetValue(map) as System.Windows.Controls.TextBlock;
+                    if (tb == null) continue;
+                    tb.Text = st.ToString();
+                    return;
+                }
             }
             catch { }
         }
@@ -849,9 +889,8 @@ namespace EquipHighlight
 
         internal static void ReportProgress(int done, int target)
         {
-            if (_batchStatus != null)
-                _batchStatus.Text = string.Format(
-                    "\u5df2\u6253 {0}/{1}", done, target);
+            SetAllStatuses(string.Format(
+                "\u5df2\u6253 {0}/{1}", done, target));
         }
 
         private static void CaptureGroup(BattleGroundPanel g)
@@ -1203,6 +1242,7 @@ namespace EquipHighlight
             batchBar.Children.Add(fj);
             _batchStatus = Label("");
             batchBar.Children.Add(_batchStatus);
+            _batchStatuses.Add(new WeakReference(_batchStatus));
             var batchBorder = Wrap(batchBar);
             batchBorder.Margin = new Thickness(470, 4, 8, 110);
             host.Children.Add(batchBorder);
